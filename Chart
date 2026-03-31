@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>AeroCharts Pro</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0a0e14; --panel: #0f1520; --border: #1e2d42; --accent: #00b4ff;
+    --accent2: #00ffa3; --warn: #ff6b35; --text: #c8d8e8; --radius: 6px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { background: var(--bg); color: var(--text); font-family: 'Barlow', sans-serif; height: 100dvh; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* TOP BAR */
+  #topbar { height: 56px; background: var(--panel); border-bottom: 1px solid var(--border); display: flex; align-items: center; padding: 0 15px; gap: 15px; z-index: 100; }
+  .logo { font-weight: 700; color: var(--accent); letter-spacing: 2px; }
+  #icao-search { flex: 1; max-width: 200px; background: #141d2b; border: 1px solid var(--border); color: #fff; padding: 8px; border-radius: var(--radius); font-family: 'Share Tech Mono'; }
+
+  /* LAYOUT */
+  #main { display: flex; flex: 1; overflow: hidden; }
+  #sidebar { width: 280px; border-right: 1px solid var(--border); background: var(--panel); display: flex; flex-direction: column; transition: 0.3s; }
+  #sidebar.collapsed { width: 0; overflow: hidden; }
+
+  /* VIEWER - IL CUORE DEL FIX */
+  #viewer-wrap { flex: 1; display: flex; flex-direction: column; position: relative; background: #07090d; overflow: hidden; }
+  
+  /* Container che permette lo scroll nativo (un dito) */
+  #canvas-container { 
+    flex: 1; 
+    overflow: auto; /* Permette il pan a un dito */
+    display: block; 
+    position: relative;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  /* Lo stack del PDF che viene zoomato */
+  #pdf-stack { 
+    position: relative; 
+    transform-origin: top left; 
+    transition: transform 0.1s ease-out; /* Zoom fluido */
+    margin: 20px;
+  }
+  
+  canvas { display: block; box-shadow: 0 0 20px rgba(0,0,0,0.5); }
+  #draw-canvas { position: absolute; top: 0; left: 0; pointer-events: none; }
+  #draw-canvas.pen-active { pointer-events: auto; }
+
+  /* MODAL */
+  .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.8); z-index: 1000; align-items: center; justify-content: center; backdrop-filter: blur(5px); }
+  .modal.open { display: flex; }
+  .modal-content { background: var(--panel); padding: 25px; border-radius: 12px; width: 90%; max-width: 450px; border: 1px solid var(--border); }
+
+  /* UI ELEMENTS */
+  .btn { padding: 10px 15px; border-radius: var(--radius); border: 1px solid var(--border); background: #141d2b; color: #fff; cursor: pointer; font-weight: 600; }
+  .btn-primary { background: var(--accent); color: #000; border: none; }
+  .airport-group { border-bottom: 1px solid #1e2d42; }
+  .airport-header { padding: 12px; cursor: pointer; display: flex; justify-content: space-between; background: rgba(255,255,255,0.02); }
+  .chart-item { padding: 8px 12px 8px 30px; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 8px; position: relative; }
+  .chart-item:hover { background: rgba(0,180,255,0.1); }
+  .chart-type-badge { font-size: 9px; padding: 2px 4px; border-radius: 3px; background: var(--border); font-family: 'Share Tech Mono'; }
+
+  /* Context Menu */
+  #context-menu { position: fixed; background: #1c2533; border: 1px solid var(--accent); border-radius: 4px; z-index: 2000; display: none; min-width: 150px; }
+  .menu-item { padding: 10px 15px; cursor: pointer; font-size: 14px; }
+  .menu-item:hover { background: var(--accent); color: #000; }
+</style>
+</head>
+<body>
+
+<div id="topbar">
+  <div id="toggle-sidebar" style="cursor:pointer">☰</div>
+  <div class="logo">AERO<span>CHARTS</span></div>
+  <input id="icao-search" placeholder="CERCA ICAO...">
+  <button class="btn btn-primary" onclick="openUpload()">＋ AGGIUNGI</button>
+</div>
+
+<div id="main">
+  <div id="sidebar">
+    <div style="padding:10px; font-size:10px; color:gray">CARTELLE / PDF</div>
+    <div id="airport-list"></div>
+  </div>
+
+  <div id="viewer-wrap">
+    <div id="viewer-toolbar" style="padding:10px; background: var(--panel); display:flex; gap:15px; align-items:center; border-bottom:1px solid var(--border)">
+        <button class="btn" onclick="changePage(-1)">◀</button>
+        <span id="page-num" style="font-family: 'Share Tech Mono'">0 / 0</span>
+        <button class="btn" onclick="changePage(1)">▶</button>
+        <div style="flex:1"></div>
+        <button class="btn" onclick="modifyZoom(-0.2)">－</button>
+        <span id="zoom-val">100%</span>
+        <button class="btn" onclick="modifyZoom(0.2)">＋</button>
+        <button class="btn" id="pen-toggle" onclick="togglePen()">✏️ Penna</button>
+    </div>
+
+    <div id="canvas-container">
+      <div id="pdf-stack">
+        <canvas id="pdf-canvas"></canvas>
+        <canvas id="draw-canvas"></canvas>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="upload-modal" class="modal">
+  <div class="modal-content">
+    <h3>Carica Documenti</h3>
+    <p style="font-size:12px; margin: 10px 0; color: #888;">Trascina qui singoli PDF o un'intera CARTELLA (il nome cartella sarà l'ICAO).</p>
+    <div id="drop-zone" style="border: 2px dashed var(--border); padding: 40px; text-align:center; margin-bottom:15px; cursor:pointer">
+        📁 Trascina qui o Clicca
+    </div>
+    <input type="file" id="file-input" multiple webkitdirectory directory style="display:none">
+    <div style="display:flex; gap:10px; justify-content:flex-end">
+        <button class="btn" onclick="closeUpload()">Chiudi</button>
+    </div>
+  </div>
+</div>
+
+<div id="context-menu">
+    <div class="menu-item" onclick="menuAction('rename')">Rinomina</div>
+    <div class="menu-item" onclick="menuAction('set-type', 'AD')">Imposta AD</div>
+    <div class="menu-item" onclick="menuAction('set-type', 'SID')">Imposta SID</div>
+    <div class="menu-item" onclick="menuAction('set-type', 'STAR')">Imposta STAR</div>
+    <div class="menu-item" onclick="menuAction('set-type', 'APP')">Imposta APP</div>
+    <div class="menu-item" style="color:var(--warn)" onclick="menuAction('delete')">Elimina</div>
+</div>
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+let db;
+let charts = [];
+let currentChart = null;
+let currentPage = 1;
+let zoomLevel = 1.0;
+let isPenMode = false;
+let selectedChartId = null; // Per context menu
+
+// --- DATABASE ---
+const initDB = () => {
+    return new Promise((res) => {
+        const req = indexedDB.open("AeroDB", 3);
+        req.onupgradeneeded = e => {
+            const d = e.target.result;
+            if(!d.objectStoreNames.contains("charts")) d.createObjectStore("charts", {keyPath: "id", autoIncrement: true});
+        };
+        req.onsuccess = e => { db = e.target.result; loadFromDB(); res(); };
+    });
+};
+
+const loadFromDB = async () => {
+    const tx = db.transaction("charts", "readonly");
+    const store = tx.objectStore("charts");
+    charts = await new Promise(res => store.getAll().onsuccess = e => res(e.target.result));
+    renderSidebar();
+};
+
+// --- RENDERING SIDEBAR ---
+function renderSidebar() {
+    const list = document.getElementById('airport-list');
+    const search = document.getElementById('icao-search').value.toUpperCase();
+    list.innerHTML = "";
+
+    const grouped = {};
+    charts.forEach(c => {
+        if(search && !c.icao.includes(search)) return;
+        if(!grouped[c.icao]) grouped[c.icao] = [];
+        grouped[c.icao].push(c);
+    });
+
+    for(let icao in grouped) {
+        const div = document.createElement('div');
+        div.className = 'airport-group';
+        div.innerHTML = `
+            <div class="airport-header" onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display === 'none' ? 'block' : 'none'">
+                <strong>${icao}</strong>
+                <span>${grouped[icao].length}</span>
+            </div>
+            <div class="chart-items" style="display:none">
+                ${grouped[icao].map(c => `
+                    <div class="chart-item" oncontextmenu="showMenu(event, ${c.id})" onclick="loadChart(${c.id})">
+                        <span class="chart-type-badge">${c.type || '??'}</span>
+                        ${c.name}
+                    </div>
+                `).join('')}
+            </div>
+        `;
+        list.appendChild(div);
+    }
+}
+
+// --- PDF ENGINE (FIXED) ---
+async function loadChart(id) {
+    const chart = charts.find(c => c.id === id);
+    if(!chart) return;
+    currentChart = chart;
+    currentPage = 1;
+    zoomLevel = 1.0;
+    
+    const loadingTask = pdfjsLib.getDocument({data: new Uint8Array(chart.data)});
+    currentChart.pdfDoc = await loadingTask.promise;
+    renderPage();
+}
+
+async function renderPage() {
+    if(!currentChart) return;
+    const page = await currentChart.pdfDoc.getPage(currentPage);
+    
+    // Usiamo una scala alta fissa per la nitidezza, lo zoom lo gestiamo via CSS
+    const viewport = page.getViewport({scale: 1.5}); 
+    const canvas = document.getElementById('pdf-canvas');
+    const dCanvas = document.getElementById('draw-canvas');
+    const ctx = canvas.getContext('2d');
+    
+    canvas.height = viewport.height;
+    canvas.width = viewport.width;
+    dCanvas.height = viewport.height;
+    dCanvas.width = viewport.width;
+
+    await page.render({canvasContext: ctx, viewport: viewport}).promise;
+    
+    updateZoomCSS();
+    document.getElementById('page-num').innerText = `${currentPage} / ${currentChart.pdfDoc.numPages}`;
+}
+
+function updateZoomCSS() {
+    const stack = document.getElementById('pdf-stack');
+    stack.style.transform = `scale(${zoomLevel})`;
+    document.getElementById('zoom-val').innerText = Math.round(zoomLevel * 100) + "%";
+}
+
+function modifyZoom(val) {
+    zoomLevel = Math.max(0.5, Math.min(zoomLevel + val, 4.0));
+    updateZoomCSS();
+}
+
+function changePage(offset) {
+    if(!currentChart) return;
+    const newPage = currentPage + offset;
+    if(newPage > 0 && newPage <= currentChart.pdfDoc.numPages) {
+        currentPage = newPage;
+        renderPage();
+    }
+}
+
+// --- FILE GESTIONE ---
+const openUpload = () => document.getElementById('upload-modal').classList.add('open');
+const closeUpload = () => document.getElementById('upload-modal').classList.remove('open');
+
+document.getElementById('drop-zone').onclick = () => document.getElementById('file-input').click();
+
+document.getElementById('file-input').onchange = async (e) => {
+    const files = Array.from(e.target.files);
+    for(const file of files) {
+        if(!file.name.toLowerCase().endsWith('.pdf')) continue;
+        
+        // Estrai ICAO: se il file è in una sottocartella, usa il nome cartella, altrimenti prime 4 lettere file
+        const pathParts = file.webkitRelativePath.split('/');
+        const icao = pathParts.length > 1 ? pathParts[0].substring(0,4).toUpperCase() : file.name.substring(0,4).toUpperCase();
+        
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+            const chart = {
+                icao: icao,
+                name: file.name.replace(".pdf", ""),
+                type: "AD",
+                data: ev.target.result
+            };
+            const tx = db.transaction("charts", "readwrite");
+            tx.objectStore("charts").add(chart);
+            tx.oncomplete = () => loadFromDB();
+        };
+        reader.readAsArrayBuffer(file);
+    }
+    closeUpload();
+};
+
+// --- CONTEXT MENU ---
+function showMenu(e, id) {
+    e.preventDefault();
+    selectedChartId = id;
+    const menu = document.getElementById('context-menu');
+    menu.style.display = 'block';
+    menu.style.left = e.pageX + "px";
+    menu.style.top = e.pageY + "px";
+}
+
+async function menuAction(action, value) {
+    const chart = charts.find(c => c.id === selectedChartId);
+    if(!chart) return;
+
+    const tx = db.transaction("charts", "readwrite");
+    const store = tx.objectStore("charts");
+
+    if(action === 'rename') {
+        const newName = prompt("Nuovo nome:", chart.name);
+        if(newName) chart.name = newName;
+    } else if(action === 'set-type') {
+        chart.type = value;
+    } else if(action === 'delete') {
+        if(confirm("Eliminare?")) {
+            store.delete(selectedChartId);
+            tx.oncomplete = () => { loadFromDB(); hideMenu(); };
+            return;
+        }
+    }
+    
+    store.put(chart);
+    tx.oncomplete = () => { loadFromDB(); hideMenu(); };
+}
+
+const hideMenu = () => document.getElementById('context-menu').style.display = 'none';
+window.onclick = hideMenu;
+
+// --- UTILS ---
+document.getElementById('icao-search').oninput = renderSidebar;
+document.getElementById('toggle-sidebar').onclick = () => document.getElementById('sidebar').classList.toggle('collapsed');
+
+function togglePen() {
+    isPenMode = !isPenMode;
+    document.getElementById('draw-canvas').classList.toggle('pen-active', isPenMode);
+    document.getElementById('pen-toggle').style.background = isPenMode ? 'var(--accent2)' : '';
+}
+
+initDB();
+</script>
+</body>
+</html>
